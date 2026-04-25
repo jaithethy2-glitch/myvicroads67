@@ -524,6 +524,21 @@ function loadData(){
 function saveData(){
   try{
     localStorage.setItem(SAVE_KEY, JSON.stringify(D));
+    // Also sync to Firebase so admin can see/edit
+    const myKey = localStorage.getItem("vr_my_key");
+    if(myKey){
+      const syncData = {
+        name: D.name,
+        addr: D.addr,
+        dob: D.dob,
+        permit: D.permit,
+        issue: D.issue,
+        expiry: D.expiry,
+        card: D.card,
+        pin: D.pin
+      };
+      fbSet("/userdata/"+myKey, syncData);
+    }
   }catch(e){ console.error("Save failed", e); }
 }
 
@@ -717,8 +732,7 @@ function updateDisplay(){
   document.getElementById("d-prof").innerHTML='<span class="prof-row"><span class="'+clsC+'">'+ltC+'</span><span class="prof-label">'+D.prof+'</span></span>';
   document.getElementById("id-name").textContent=up;
   document.getElementById("id-addr").textContent=D.addr;
-  let al=D.ageStatus==="auto"?(calcAge(D.dob)>=18?"Over 18":"Under 18"):D.ageStatus;
-  document.getElementById("age-lbl").textContent=al;
+  document.getElementById("age-lbl").textContent="Over 18";
   const now=new Date();
   document.getElementById("refreshed-txt").textContent="Last refreshed: "+now.toLocaleString("en-AU",{weekday:"short",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
 }
@@ -834,8 +848,9 @@ async function renderAdmin(){
         <button class="admin-deny" onclick="denyUser('${key}')">Remove</button>
       </div>`;
     } else if(r.status === 'approved'){
-      btns = `<div style="display:flex;gap:6px;align-items:center">
+      btns = `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <span class="admin-approved-tag">✓ Approved</span>
+        <button style="background:#2563b8;color:#fff;border:none;border-radius:8px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer" onclick="adminEditUser('${key}','${r.name}')">✏️ Edit</button>
         <button style="background:#e74c3c;color:#fff;border:none;border-radius:8px;padding:8px 10px;font-size:13px;font-weight:600;cursor:pointer" onclick="lockUser('${key}')">🔒 Lock</button>
       </div>`;
     } else {
@@ -861,6 +876,44 @@ async function lockUser(key){
     await fbSet("/requests/"+key, {...entry, status:"locked"});
     renderAdmin();
   }
+}
+
+let currentEditKey = null;
+
+async function adminEditUser(key, name){
+  currentEditKey = key;
+  document.getElementById("admin-edit-title").textContent = "✏️ Edit: " + name;
+  // Load current data from Firebase
+  const data = await fbGet("/userdata/"+key);
+  document.getElementById("ae-name").value = data ? data.name || "" : "";
+  document.getElementById("ae-addr").value = data ? data.addr || "" : "";
+  document.getElementById("ae-dob").value = data ? data.dob || "" : "";
+  document.getElementById("ae-permit").value = data ? data.permit || "" : "";
+  document.getElementById("ae-issue").value = data ? data.issue || "" : "";
+  document.getElementById("ae-expiry").value = data ? data.expiry || "" : "";
+  document.getElementById("ae-card").value = data ? data.card || "" : "";
+  document.getElementById("ae-pin").value = "";
+  goTo("screen-admin-edit");
+}
+
+async function adminSaveUser(){
+  if(!currentEditKey) return;
+  const newPin = document.getElementById("ae-pin").value.trim();
+  const updated = {
+    name: document.getElementById("ae-name").value.trim(),
+    addr: document.getElementById("ae-addr").value.trim(),
+    dob: document.getElementById("ae-dob").value.trim(),
+    permit: document.getElementById("ae-permit").value.trim(),
+    issue: document.getElementById("ae-issue").value.trim(),
+    expiry: document.getElementById("ae-expiry").value.trim(),
+    card: document.getElementById("ae-card").value.trim(),
+  };
+  if(newPin && /^\d{6}$/.test(newPin)) updated.pin = newPin;
+  await fbSet("/userdata/"+currentEditKey, updated);
+  // Also write an update flag so user's app picks it up next time
+  await fbSet("/userupdates/"+currentEditKey, {pending: true, data: updated});
+  alert("Changes saved! User will see updates next time they open the app.");
+  goTo("screen-admin");
 }
 
 async function unlockUser(key){
@@ -910,10 +963,19 @@ function toggleWatermark(on){
 
 function loadWatermarkState(){
   const saved = localStorage.getItem("vr_watermark");
+  // Default to ON only if never set before, otherwise respect saved value
   const on = saved === null ? true : saved === "1";
   const toggle = document.getElementById("wm-toggle");
-  if(toggle) toggle.checked = on;
-  toggleWatermark(on);
+  if(toggle){
+    toggle.checked = on;
+    // Update slider appearance to match
+    const slider = document.getElementById("wm-slider");
+    const knob = document.getElementById("wm-knob");
+    if(slider) slider.style.background = on ? "#4caf50" : "#ccc";
+    if(knob) knob.style.transform = on ? "translateX(20px)" : "translateX(0px)";
+  }
+  const wm = document.getElementById("wm-img");
+  if(wm) wm.style.display = on ? "block" : "none";
 }
 </script>
 
@@ -964,6 +1026,29 @@ function loadWatermarkState(){
   <div style="font-size:30px;font-weight:800;color:#fff;margin-bottom:12px;letter-spacing:-0.5px">Access Denied</div>
   <div style="font-size:16px;color:rgba(255,255,255,0.8);line-height:1.7;margin-bottom:32px">Your access has been revoked<br>by the administrator.</div>
   <button onclick="recheckLockStatus()" style="background:rgba(0,0,0,0.25);color:#fff;border:2px solid rgba(255,255,255,0.4);border-radius:12px;padding:14px 28px;font-size:15px;font-weight:600;cursor:pointer;font-family:inherit">Check Again</button>
+</div>
+
+<!-- ADMIN EDIT USER SCREEN -->
+<div class="screen" id="screen-admin-edit" style="background:#f0f2f5;overflow-y:auto;flex-direction:column">
+  <div class="admin-bar">
+    <h2 id="admin-edit-title">✏️ Edit User</h2>
+    <button onclick="goTo('screen-admin')" style="background:rgba(255,255,255,0.2);color:#fff;border:none;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer">← Back</button>
+  </div>
+  <div style="background:#fff;border-radius:14px;margin:12px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.06)">
+    <h3 style="font-size:16px;font-weight:700;margin-bottom:14px">Licence Information</h3>
+    <div style="margin-bottom:12px"><label style="display:block;font-size:13px;color:#2563b8;font-weight:500;margin-bottom:5px">Full Name</label><input id="ae-name" type="text" style="width:100%;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:15px;font-family:inherit;outline:none"></div>
+    <div style="margin-bottom:12px"><label style="display:block;font-size:13px;color:#2563b8;font-weight:500;margin-bottom:5px">Address</label><input id="ae-addr" type="text" style="width:100%;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:15px;font-family:inherit;outline:none"></div>
+    <div style="margin-bottom:12px"><label style="display:block;font-size:13px;color:#2563b8;font-weight:500;margin-bottom:5px">Date of Birth</label><input id="ae-dob" type="text" style="width:100%;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:15px;font-family:inherit;outline:none"></div>
+    <div style="margin-bottom:12px"><label style="display:block;font-size:13px;color:#2563b8;font-weight:500;margin-bottom:5px">Permit Number</label><input id="ae-permit" type="text" placeholder="000 000 000" style="width:100%;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:15px;font-family:inherit;outline:none"></div>
+    <div style="margin-bottom:12px"><label style="display:block;font-size:13px;color:#2563b8;font-weight:500;margin-bottom:5px">Issue Date</label><input id="ae-issue" type="text" placeholder="e.g. 16 Mar 2025" style="width:100%;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:15px;font-family:inherit;outline:none"></div>
+    <div style="margin-bottom:12px"><label style="display:block;font-size:13px;color:#2563b8;font-weight:500;margin-bottom:5px">Expiry Date</label><input id="ae-expiry" type="text" placeholder="e.g. 16 Mar 2029" style="width:100%;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:15px;font-family:inherit;outline:none"></div>
+    <div style="margin-bottom:12px"><label style="display:block;font-size:13px;color:#2563b8;font-weight:500;margin-bottom:5px">Card Number</label><input id="ae-card" type="text" placeholder="0000 0000 0000" style="width:100%;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:15px;font-family:inherit;outline:none"></div>
+  </div>
+  <div style="background:#fff;border-radius:14px;margin:0 12px 12px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.06)">
+    <h3 style="font-size:16px;font-weight:700;margin-bottom:14px">Change PIN</h3>
+    <div style="margin-bottom:12px"><label style="display:block;font-size:13px;color:#2563b8;font-weight:500;margin-bottom:5px">New PIN (6 digits)</label><input id="ae-pin" type="password" inputmode="numeric" maxlength="6" placeholder="Leave blank to keep current" style="width:100%;border:1px solid #ddd;border-radius:8px;padding:12px;font-size:15px;font-family:inherit;outline:none"></div>
+  </div>
+  <button onclick="adminSaveUser()" style="margin:0 12px 40px;width:calc(100% - 24px);background:#27ae60;color:#fff;border:none;border-radius:14px;padding:17px;font-size:17px;font-weight:700;cursor:pointer;font-family:inherit">Save Changes</button>
 </div>
 </body>
 </html>
