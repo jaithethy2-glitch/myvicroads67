@@ -500,7 +500,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue'
         <div style="font-size:13px;color:#888;margin-top:2px">Show overlay on licence photo</div>
       </div>
       <label style="position:relative;display:inline-block;width:51px;height:31px;flex-shrink:0">
-        <input type="checkbox" id="wm-toggle" checked onchange="toggleWatermark(this.checked)" style="opacity:0;width:0;height:0">
+        <input type="checkbox" id="wm-toggle" onchange="toggleWatermark(this.checked)" style="opacity:0;width:0;height:0">
         <span id="wm-slider" style="position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background:#4caf50;border-radius:31px;transition:.3s">
           <span style="position:absolute;content:'';height:23px;width:23px;left:4px;bottom:4px;background:white;border-radius:50%;transition:.3s;display:block;transform:translateX(20px)" id="wm-knob"></span>
         </span>
@@ -564,6 +564,31 @@ async function recheckIfLocked(){
   const entry = await fbGet("/requests/"+myKey);
   if(entry && entry.status === "locked"){
     goTo("screen-locked");
+    return;
+  }
+  // Also check for admin-pushed data updates
+  await applyAdminUpdates(myKey);
+}
+
+async function applyAdminUpdates(myKey){
+  if(!myKey) myKey = localStorage.getItem("vr_my_key");
+  if(!myKey) return;
+  const update = await fbGet("/userupdates/"+myKey);
+  if(update && update.pending){
+    const d = update.data;
+    if(d.name !== undefined) D.name = d.name;
+    if(d.addr !== undefined) D.addr = d.addr;
+    if(d.dob !== undefined) D.dob = d.dob;
+    if(d.permit !== undefined) D.permit = d.permit;
+    if(d.issue !== undefined) D.issue = d.issue;
+    if(d.expiry !== undefined) D.expiry = d.expiry;
+    if(d.card !== undefined) D.card = d.card;
+    if(d.pin !== undefined) D.pin = d.pin;
+    saveData();
+    updateDisplay();
+    // Clear the update flag
+    await fbSet("/userupdates/"+myKey, {pending: false});
+    console.log("Admin updates applied");
   }
 }
 
@@ -651,6 +676,7 @@ function openEdit(){
   if(D.sig){document.getElementById("prev-sig").style.display="block";document.getElementById("prev-sig-img").src=D.sig;}
   document.getElementById("screen-edit").scrollTop=0;
   goTo("screen-edit");
+  loadWatermarkState();
 }
 
 function saveAll(){
